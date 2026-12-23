@@ -1,5 +1,7 @@
 # Outliner for Android
 
+[Watch the 8 second promo](./promo/promo.mp4)
+
 A small, offline Android outliner. Build an outline from nested bullets, fold a branch to focus, and pick up where you left off. Rust owns the outline, editing rules, and local storage; a thin Java activity displays native Android controls.
 
 - Use **+ Item** for a top-level bullet. Select a bullet and use **+ Child** to nest one beneath it.
