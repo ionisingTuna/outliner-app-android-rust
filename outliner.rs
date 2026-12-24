@@ -37,6 +37,7 @@ impl Default for Outline {
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Action {
     Show,
+    ExportText,
     Add { parent: Option<u32>, text: String },
     Edit { id: u32, text: String },
     Toggle { id: u32 },
@@ -100,7 +101,7 @@ impl Outline {
     }
     fn apply(&mut self, action: Action) -> Result<Option<u32>, &'static str> {
         match action {
-            Action::Show => Ok(None),
+            Action::Show | Action::ExportText => Ok(None),
             Action::Add { parent, text } => {
                 let text = clean_text(&text)?.to_owned();
                 if self.nodes.len() == MAX_ROWS {
@@ -195,6 +196,19 @@ impl Outline {
             }
         }
     }
+    fn export_text(&self) -> String {
+        let mut text = String::new();
+        for node in &self.nodes {
+            let indent = "  ".repeat(usize::from(node.depth));
+            for (i, line) in node.text.lines().enumerate() {
+                text.push_str(&indent);
+                text.push_str(if i == 0 { "- " } else { "  " });
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        text
+    }
     fn visible(&self) -> Vec<Row<'_>> {
         let mut result = Vec::new();
         let mut i = 0;
@@ -257,9 +271,13 @@ fn save(path: &Path, outline: &Outline) -> io::Result<()> {
 }
 pub fn request(path: &Path, encoded: &[u8]) -> Result<Vec<u8>, &'static str> {
     let action = serde_json::from_slice(encoded).map_err(|_| "Unknown outline action.")?;
-    let changed = !matches!(action, Action::Show);
+    let changed = !matches!(action, Action::Show | Action::ExportText);
     let mut outline = load(path)
         .map_err(|_| "Your saved outline couldn't be loaded. The original file was left alone.")?;
+    if matches!(action, Action::ExportText) {
+        return serde_json::to_vec(&serde_json::json!({"text": outline.export_text()}))
+            .map_err(|_| "Couldn't export the outline.");
+    }
     let selected = outline.apply(action)?;
     if changed {
         save(path, &outline)
