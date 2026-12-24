@@ -2,6 +2,8 @@ package dev.outliner.rust;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -26,6 +28,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +44,7 @@ public final class MainActivity extends Activity {
     private static final int MOSS = 0xff244e3e;
     private static final int HAIRLINE = 0xffdcdcd0;
     private static final int SELECTED = 0xffdfe9db;
+    private static final int EXPORT_OUTLINE = 100;
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
     static { System.loadLibrary("outliner"); }
     private static native byte[] outline(String absolutePath, byte[] command);
@@ -57,6 +62,7 @@ public final class MainActivity extends Activity {
     private Button add;
     private Button child;
     private Button actions;
+    private Button export;
 
     private static final class Row {
         final long id;
@@ -109,6 +115,19 @@ public final class MainActivity extends Activity {
         banner.addView(title, titleSpace);
         summary = text("Opening your outline…", 14, QUIET);
         banner.addView(summary);
+        export = button("Export outline", false);
+        LinearLayout.LayoutParams exportSpace = new LinearLayout.LayoutParams(-2, -2);
+        exportSpace.setMargins(0, dp(8), 0, 0);
+        export.setPadding(dp(12), dp(6), dp(12), dp(6));
+        export.setOnClickListener(v -> {
+            Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "outline.txt");
+            try { startActivityForResult(picker, EXPORT_OUTLINE); }
+            catch (android.content.ActivityNotFoundException e) {
+                Toast.makeText(this, "No file picker is available on this device.", Toast.LENGTH_LONG).show();
+            }
+        });
+        banner.addView(export, exportSpace);
         screen.addView(banner);
         line(screen);
 
@@ -157,6 +176,38 @@ public final class MainActivity extends Activity {
         out.putLong("selection", selection);
     }
 
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_OUTLINE || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri destination = data.getData();
+        busy = true;
+        refresh();
+        ENGINE.execute(() -> {
+            String status;
+            try {
+                byte[] bytes = outline(path, command("export_text").toString().getBytes(StandardCharsets.UTF_8));
+                if (bytes == null) throw new IOException("The outline could not be read.");
+                JSONObject result = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                if (result.has("error")) throw new IOException(result.getString("error"));
+                String text = result.getString("text");
+                try (OutputStream stream = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (stream == null) throw new IOException("File is unavailable.");
+                    stream.write(text.getBytes(StandardCharsets.UTF_8));
+                }
+                status = "Outline exported as text.";
+            } catch (IOException | JSONException | SecurityException e) {
+                status = "Couldn't export the outline. Your saved outline was not changed.";
+            }
+            final String message = status;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                busy = false;
+                refresh();
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
     private void select(Row row) {
         if (busy || !ready) return;
         if (selection == row.id && row.children) submit(forRow("toggle", row), null, false);
@@ -178,6 +229,7 @@ public final class MainActivity extends Activity {
         state(add, ready && !busy);
         state(child, ready && !busy && row != null && row.depth < 24);
         state(actions, ready && !busy && row != null);
+        state(export, ready && !busy && count > 0);
     }
 
     private void submit(JSONObject change, AlertDialog editor, boolean reveal) {

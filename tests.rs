@@ -152,3 +152,18 @@ fn refuses_to_exceed_depth_limit() {
     assert!(request(&f.path(), body.as_bytes()).is_err());
     assert_eq!(f.show()["count"], MAX_DEPTH + 1);
 }
+
+#[test]
+fn exports_folded_unicode_subtrees_without_changing_storage() {
+    let store = Store::new();
+    assert_eq!(store.run(json!({"action":"export_text"}))["text"], "");
+    assert!(!store.path().exists());
+    let id = store.add(None, "Pack\nMain bag");
+    store.add(Some(id), "Grüße 🪴\nWater first");
+    store.add(None, "Leave");
+    store.run(json!({"action":"toggle","id":id}));
+    let before = fs::read(store.path()).unwrap();
+    assert_eq!(store.rows().len(), 2);
+    assert_eq!(store.run(json!({"action":"export_text"}))["text"], "- Pack\n  Main bag\n  - Grüße 🪴\n    Water first\n- Leave\n");
+    assert_eq!(fs::read(store.path()).unwrap(), before);
+}
